@@ -1,4 +1,10 @@
 import api from './api';
+import type { ProcessParticipant, ParticipantPayload } from './processes.service';
+
+export interface SessionParticipant extends ProcessParticipant {
+  fullName: string;
+  attended: boolean;
+}
 
 export interface SessionMoment {
   id: string;
@@ -108,6 +114,15 @@ export const sessionsService = {
 
   getAttendanceReport: (activityId: string) =>
     api.get<AttendanceReportRow[]>(`/sessions/activity/${activityId}/attendance`).then((r) => r.data),
+
+  getParticipants: (sessionId: string) =>
+    api.get<SessionParticipant[]>(`/sessions/${sessionId}/participants`).then((r) => r.data),
+
+  addParticipant: (sessionId: string, data: ParticipantPayload & { attended?: boolean }) =>
+    api.post<ProcessParticipant>(`/sessions/${sessionId}/participants`, data).then((r) => r.data),
+
+  setAttendance: (sessionId: string, participantId: string, attended: boolean) =>
+    api.put(`/sessions/${sessionId}/attendance/${participantId}`, { attended }).then((r) => r.data),
 
   // ── Asistentes ────────────────────────────────────────────
   addAttendee: (sessionId: string, data: { fullName: string; documentNumber?: string; attended?: boolean; absencesCount?: number }) =>

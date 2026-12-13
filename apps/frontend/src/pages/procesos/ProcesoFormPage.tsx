@@ -1,11 +1,14 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Loader2, Save } from 'lucide-react';
-import { processesService } from '@/services/processes.service';
+import { ArrowLeft, Loader2, Save, Plus, Trash2, Edit2, Users } from 'lucide-react';
+import { processesService, type ParticipantPayload } from '@/services/processes.service';
+import { useAuth } from '@/hooks/useAuth';
+import ParticipantFormModal from '@/components/procesos/ParticipantFormModal';
+import ParticipantsManager from '@/components/procesos/ParticipantsManager';
 import { workPlanService } from '@/services/workplan.service';
 import { catalogsService } from '@/services/catalogs.service';
 
@@ -33,6 +36,9 @@ export default function ProcesoFormPage() {
   const { id }     = useParams<{ id: string }>();
   const qc         = useQueryClient();
   const isEdit     = !!id;
+  const { user, isAdmin } = useAuth();
+  const [pending, setPending] = useState<ParticipantPayload[]>([]);
+  const [pendingModal, setPendingModal] = useState<{ index: number | null } | null>(null);
 
   const {
     register, handleSubmit, reset,
@@ -99,6 +105,7 @@ export default function ProcesoFormPage() {
         strategyId:      data.strategyId || undefined,
         missionAxisId:   data.missionAxisId || undefined,
         sessionTemplate: data.sessionTemplate,
+        participants:    pending.length ? pending : undefined,
       }),
     onSuccess: (created) => {
       qc.invalidateQueries({ queryKey: ['processes'] });
@@ -299,6 +306,55 @@ export default function ProcesoFormPage() {
           </div>
         </div>
 
+        {!isEdit && (
+          <div className="bg-[#111] border border-[#2A2A2A] rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#1E1E1E] flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Users size={15} className="text-[#FF6B2B]" />
+                <span className="text-sm font-semibold text-white">Participantes</span>
+                <span className="text-xs text-[#555] bg-[#1A1A1A] px-2 py-0.5 rounded-full">{pending.length}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingModal({ index: null })}
+                className="flex items-center gap-1.5 text-xs bg-[#FF6B2B]/10 border border-[#FF6B2B]/30 text-[#FF6B2B] hover:bg-[#FF6B2B]/20 px-3 py-1.5 rounded-lg transition-colors"
+              >
+                <Plus size={12} /> Agregar
+              </button>
+            </div>
+            {pending.length === 0 ? (
+              <p className="py-6 text-center text-[#555] text-xs">
+                Puedes agregar los participantes ahora o más adelante desde el proceso o desde cualquier sesión.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#1A1A1A]">
+                {pending.map((p, i) => (
+                  <div key={`${p.documentNumber}-${i}`} className="flex items-center gap-3 px-5 py-2.5">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm text-white truncate">{p.firstNames} {p.lastNames}</p>
+                      <p className="text-xs text-[#666]">
+                        {p.documentType} {p.documentNumber}
+                        {p.phone ? ` · ${p.phone}` : ''}
+                        {p.email ? ` · ${p.email}` : ''}
+                      </p>
+                    </div>
+                    <button type="button" onClick={() => setPendingModal({ index: i })} className="text-[#555] hover:text-white">
+                      <Edit2 size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPending((list) => list.filter((_, k) => k !== i))}
+                      className="text-[#444] hover:text-red-400"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Error */}
         {error && (
           <div className="bg-red-500/10 border border-red-500/20 rounded-lg px-4 py-3 text-red-400 text-sm">
@@ -325,6 +381,33 @@ export default function ProcesoFormPage() {
           </button>
         </div>
       </form>
+
+      {isEdit && existing.data && (
+        <ParticipantsManager
+          processId={id!}
+          processName={existing.data.name}
+          canEdit={isAdmin || existing.data.createdBy === user?.id}
+        />
+      )}
+
+      {pendingModal && (
+        <ParticipantFormModal
+          title={pendingModal.index === null ? 'Agregar participante' : 'Editar participante'}
+          initial={pendingModal.index === null ? null : pending[pendingModal.index]}
+          submitLabel={pendingModal.index === null ? 'Agregar' : 'Guardar'}
+          onSubmit={(data) => {
+            const key = data.documentNumber.replace(/\s+/g, '').toLowerCase();
+            const dup = pending.some((p, k) =>
+              k !== pendingModal.index && p.documentNumber.replace(/\s+/g, '').toLowerCase() === key);
+            if (dup) throw new Error('Ese documento ya está en la lista');
+            setPending((list) =>
+              pendingModal.index === null
+                ? [...list, data]
+                : list.map((p, k) => (k === pendingModal.index ? data : p)));
+          }}
+          onClose={() => setPendingModal(null)}
+        />
+      )}
     </div>
   );
 }

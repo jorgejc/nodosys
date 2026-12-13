@@ -6,13 +6,16 @@ import {
   Download, Users, CheckCircle, XCircle,
   Calendar, Clock, MapPin, FileText, Link2, Zap,
 } from 'lucide-react';
-import { sessionsService, type SessionAttendee, type SessionEvidence } from '@/services/sessions.service';
+import { sessionsService, type SessionAttendee, type SessionEvidence, type SessionParticipant } from '@/services/sessions.service';
 import { processesService } from '@/services/processes.service';
 import { useAuth } from '@/hooks/useAuth';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { loadInstitutionalAssets, getInstitutionalMargins, applyInstitutionalLayout } from '@/utils/pdfLayout';
 import type { SessionTemplate } from '@/types';
+import ParticipantFormModal from '@/components/procesos/ParticipantFormModal';
+import { participantIncomplete } from '@/services/processes.service';
+import { apiErrorMessage } from '@/utils/apiError';
 
 // ── Helpers ───────────────────────────────────────────────
 function fmt(d: string) {
@@ -45,7 +48,26 @@ const MOMENT_META = {
 // ── PDF export ────────────────────────────────────────────
 type SessionData = Awaited<ReturnType<typeof sessionsService.getById>>;
 
-async function exportPDF(session: SessionData, contextTitle: string, teacherName: string, template: SessionTemplate): Promise<void> {
+type AttendanceRow = { fullName: string; document: string; attended: boolean };
+
+async function exportPDF(
+  session: SessionData,
+  contextTitle: string,
+  teacherName: string,
+  template: SessionTemplate,
+  participants?: SessionParticipant[],
+): Promise<void> {
+  const rows: AttendanceRow[] = participants
+    ? participants.map((p) => ({
+        fullName: p.fullName,
+        document: [p.documentType, p.documentNumber].filter(Boolean).join(' '),
+        attended: p.attended,
+      }))
+    : session.attendees.map((a) => ({
+        fullName: a.fullName,
+        document: a.documentNumber ?? '',
+        attended: a.attended,
+      }));
   const assets  = await loadInstitutionalAssets();
   const margins = getInstitutionalMargins(assets);
   const doc    = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
@@ -75,7 +97,7 @@ async function exportPDF(session: SessionData, contextTitle: string, teacherName
       ['Sesión N°', String(session.sessionNumber), 'Fecha', fmt(session.date)],
       ['Hora inicio', fmtTime(session.startTime), 'Hora fin', fmtTime(session.endTime)],
       ['Duración', fmtDuration(session.startTime, session.endTime), 'Lugar', session.location ?? '—'],
-      ['Docente', teacherName, 'Asistentes', `${session.attendees.filter((a) => a.attended).length} de ${session.attendees.length}`],
+      ['Docente', teacherName, 'Asistentes', `${rows.filter((r) => r.attended).length} de ${rows.length}`],
       ['Tema', { content: session.topic ?? '—', colSpan: 3 }],
     ],
     theme: 'grid',
@@ -184,7 +206,7 @@ async function exportPDF(session: SessionData, contextTitle: string, teacherName
     y += expLines.length * 4.5 + 6;
   }
 
-  if (session.attendees.length > 0) {
+  if (rows.length > 0) {
     if (y > pbY - 20) { doc.addPage(); y = margins.top; }
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
@@ -194,10 +216,10 @@ async function exportPDF(session: SessionData, contextTitle: string, teacherName
     autoTable(doc, {
       startY: y,
       head: [['#', 'Nombre completo', 'Documento', 'Asistió', 'Firma']],
-      body: session.attendees.map((a, i) => [
+      body: rows.map((a, i) => [
         String(i + 1),
         a.fullName,
-        a.documentNumber ?? '',
+        a.document,
         a.attended ? 'Sí' : 'No',
         '',
       ]),
@@ -407,6 +429,8 @@ export default function SessionDetailPage() {
   const isDirector = isAdmin || isVicerrector;
 
   const [showAddAttendee,  setShowAddAttendee]  = useState(false);
+  const [showAddParticipant, setShowAddParticipant] = useState(false);
+  const [attendanceError, setAttendanceError] = useState<string | null>(null);
   const [showAddEvidence,  setShowAddEvidence]  = useState(false);
   const [generatingPDF,    setGeneratingPDF]    = useState(false);
 
@@ -425,13 +449,35 @@ export default function SessionDetailPage() {
     enabled: !!s?.processId,
   });
 
+  const participantsQ = useQuery({
+    queryKey: ['session-participants', sid],
+    queryFn: () => sessionsService.getParticipants(sid!),
+    enabled: !!s?.processId,
+  });
+
+  const setAttendanceM = useMutation({
+    mutationFn: ({ participantId, attended }: { participantId: string; attended: boolean }) =>
+      sessionsService.setAttendance(sid!, participantId, attended),
+    onSuccess: () => {
+      setAttendanceError(null);
+      qc.invalidateQueries({ queryKey: ['session-participants', sid] });
+      qc.invalidateQueries({ queryKey: ['session', sid] });
+    },
+    onError: (err) => setAttendanceError(apiErrorMessage(err, 'No se pudo guardar la asistencia')),
+  });
+
   const sessionTemplate: SessionTemplate = processQ.data?.sessionTemplate ?? 'tres_momentos';
   const isTresMomentos  = sessionTemplate === 'tres_momentos';
   const isInvestigacion = sessionTemplate === 'investigacion';
 
   async function handleExportPDF(sess: NonNullable<typeof q.data>) {
     setGeneratingPDF(true);
-    try { await exportPDF(sess, sess.topic ?? `Sesión ${sess.sessionNumber}`, user?.name ?? 'Docente', sessionTemplate); }
+    try {
+      const participants = sess.processId
+        ? (participantsQ.data ?? await sessionsService.getParticipants(sess.id))
+        : undefined;
+      await exportPDF(sess, sess.topic ?? `Sesión ${sess.sessionNumber}`, user?.name ?? 'Docente', sessionTemplate, participants);
+    }
     finally { setGeneratingPDF(false); }
   }
 
@@ -672,7 +718,88 @@ export default function SessionDetailPage() {
         </div>
       )}
 
-      {/* Asistentes */}
+      {s.processId ? (
+        <div className="bg-[#111] border border-[#2A2A2A] rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[#1E1E1E] flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Users size={15} className="text-[#FF6B2B]" />
+              <span className="text-sm font-semibold text-white">Asistencia</span>
+              <span className="text-xs text-[#555] bg-[#1A1A1A] px-2 py-0.5 rounded-full">
+                {(participantsQ.data ?? []).filter((p) => p.attended).length} de {(participantsQ.data ?? []).length}
+              </span>
+            </div>
+            {canEdit && (
+              <button
+                onClick={() => setShowAddParticipant(true)}
+                className="flex items-center gap-1.5 text-xs bg-[#FF6B2B]/10 border border-[#FF6B2B]/30 text-[#FF6B2B] hover:bg-[#FF6B2B]/20 px-3 py-1.5 rounded-lg transition-colors"
+              >
+                <Plus size={12} /> Agregar participante
+              </button>
+            )}
+          </div>
+
+          {attendanceError && (
+            <div className="px-5 py-2.5 bg-red-500/5 border-b border-red-500/20 text-xs text-red-400">{attendanceError}</div>
+          )}
+          {participantsQ.error && (
+            <div className="px-5 py-2.5 bg-red-500/5 border-b border-red-500/20 text-xs text-red-400">
+              {apiErrorMessage(participantsQ.error, 'No se pudo cargar la lista de participantes')}
+            </div>
+          )}
+
+          {participantsQ.isLoading ? (
+            <div className="py-10 flex justify-center"><Loader2 size={18} className="animate-spin text-[#FF6B2B]" /></div>
+          ) : (participantsQ.data ?? []).length === 0 ? (
+            <div className="py-10 text-center text-[#555] text-sm">
+              {canEdit
+                ? 'El proceso aún no tiene participantes. Agrégalos aquí o desde la pestaña Participantes del proceso.'
+                : 'Sin participantes registrados.'}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-[#1E1E1E]">
+                    {['Asistió', 'Nombre', 'Documento'].map((h) => (
+                      <th key={h} className="text-left text-xs font-mono text-[#555] uppercase px-4 py-2.5">{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {(participantsQ.data ?? []).map((p) => (
+                    <tr key={p.id} className="border-b border-[#1A1A1A] hover:bg-[#161616]">
+                      <td className="px-4 py-2.5 w-20">
+                        {canEdit ? (
+                          <input
+                            type="checkbox"
+                            checked={p.attended}
+                            disabled={setAttendanceM.isPending && setAttendanceM.variables?.participantId === p.id}
+                            onChange={(e) => setAttendanceM.mutate({ participantId: p.id, attended: e.target.checked })}
+                            className="accent-[#FF6B2B] w-4 h-4 cursor-pointer"
+                          />
+                        ) : (
+                          p.attended
+                            ? <CheckCircle size={14} className="text-green-400" />
+                            : <XCircle size={14} className="text-red-400" />
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 text-white font-medium">
+                        {p.fullName}
+                        {participantIncomplete(p) && (
+                          <span className="ml-2 text-[10px] text-yellow-400/80">datos por completar</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 text-[#666] text-xs whitespace-nowrap">
+                        {[p.documentType, p.documentNumber].filter(Boolean).join(' ') || '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : (
       <div className="bg-[#111] border border-[#2A2A2A] rounded-xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-[#1E1E1E] flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -753,6 +880,7 @@ export default function SessionDetailPage() {
           </div>
         )}
       </div>
+      )}
 
       {/* Evidencias */}
       <div className="bg-[#111] border border-[#2A2A2A] rounded-xl overflow-hidden">
@@ -818,6 +946,20 @@ export default function SessionDetailPage() {
         )}
       </div>
 
+      {showAddParticipant && (
+        <ParticipantFormModal
+          title="Agregar participante al proceso"
+          submitLabel="Agregar"
+          showAttended
+          onSubmit={async (data, attended) => {
+            await sessionsService.addParticipant(sid!, { ...data, attended });
+            qc.invalidateQueries({ queryKey: ['session-participants', sid] });
+            qc.invalidateQueries({ queryKey: ['process-participants', s.processId] });
+            qc.invalidateQueries({ queryKey: ['session', sid] });
+          }}
+          onClose={() => setShowAddParticipant(false)}
+        />
+      )}
       {showAddAttendee && (
         <AddAttendeeModal sessionId={sid!} onClose={() => setShowAddAttendee(false)} />
       )}

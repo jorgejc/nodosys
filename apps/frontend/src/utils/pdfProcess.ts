@@ -260,7 +260,7 @@ export async function exportConsolidatedPDF(report: ProcessReport): Promise<void
       const body = consolidatedAttendance.map((a, ri) => [
         String(ri + 1),
         a.fullName,
-        a.documentNumber ?? '—',
+        [a.documentType, a.documentNumber].filter(Boolean).join(' ') || '—',
         ...cols.map((i) => (a.attendance?.[i] ? 'X' : '')),
         ...(isLast ? [`${a.sessionsAttended}/${totalSessions}`, a.certifiable ? 'Sí' : 'No'] : []),
       ]);

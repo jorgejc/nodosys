@@ -2,10 +2,13 @@ import {
   Injectable, NotFoundException, ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, DataSource } from 'typeorm';
 import { Process, ProcessStatus, SessionTemplate } from './entities/process.entity';
+import { ProcessParticipant } from './entities/process-participant.entity';
 import { CourseSession } from '../sessions/entities/course-session.entity';
 import { CreateProcessDto, UpdateProcessDto } from './dto/processes.dto';
+import { CreateParticipantDto, UpdateParticipantDto } from './dto/participants.dto';
+import { ParticipantsService, participantFullName } from './participants.service';
 import { User, UserRole } from '../users/entities/user.entity';
 
 @Injectable()
@@ -21,10 +24,26 @@ export class ProcessesService {
 
     @InjectRepository(CourseSession)
     private readonly sessionRepo: Repository<CourseSession>,
+
+    private readonly participants: ParticipantsService,
+
+    private readonly dataSource: DataSource,
   ) {}
 
   async create(dto: CreateProcessDto, user: User): Promise<Process> {
-    const process = this.repo.create({
+    return this.dataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(Process);
+      const process = repo.create(this.buildProcess(dto, user));
+      const saved = await repo.save(process);
+      if (dto.participants?.length) {
+        await this.participants.createMany(saved.id, dto.participants, manager);
+      }
+      return saved;
+    });
+  }
+
+  private buildProcess(dto: CreateProcessDto, user: User): Partial<Process> {
+    return {
       name:            dto.name,
       description:     dto.description ?? null,
       type:            dto.type,
@@ -35,8 +54,40 @@ export class ProcessesService {
       sessionTemplate: dto.sessionTemplate ?? SessionTemplate.TRES_MOMENTOS,
       createdBy:       user.id,
       status:          ProcessStatus.ACTIVO,
-    });
-    return this.repo.save(process);
+    };
+  }
+
+  async listParticipants(id: string, user: User): Promise<ProcessParticipant[]> {
+    await this.findOne(id, user);
+    return this.participants.list(id);
+  }
+
+  async addParticipant(id: string, dto: CreateParticipantDto, user: User): Promise<ProcessParticipant> {
+    await this.assertCanEdit(id, user);
+    return this.participants.create(id, dto);
+  }
+
+  async updateParticipant(id: string, participantId: string, dto: UpdateParticipantDto, user: User): Promise<ProcessParticipant> {
+    await this.assertCanEdit(id, user);
+    return this.participants.update(id, participantId, dto);
+  }
+
+  async removeParticipant(id: string, participantId: string, user: User): Promise<void> {
+    await this.assertCanEdit(id, user);
+    await this.participants.remove(id, participantId);
+  }
+
+  async exportParticipantsExcel(id: string, user: User): Promise<{ buffer: Buffer; filename: string }> {
+    const process = await this.findOne(id, user);
+    const buffer = await this.participants.exportExcel(id, process.name);
+    const safe = process.name.replace(/[^a-z0-9]/gi, '_').substring(0, 40);
+    return { buffer, filename: `Participantes_${safe}.xlsx` };
+  }
+
+  private async assertCanEdit(id: string, user: User): Promise<Process> {
+    const process = await this.findOne(id, user);
+    if (!this.canEdit(process, user)) throw new ForbiddenException('No tienes permisos para editar este proceso');
+    return process;
   }
 
   async findAll(user: User): Promise<Process[]> {
@@ -131,42 +182,35 @@ export class ProcessesService {
       date:          s.date,
     }));
 
-    const attendanceMap = new Map<string, {
-      fullName: string;
-      documentNumber: string | null;
-      attendance: boolean[];
-    }>();
+    const participants = await this.participants.list(id);
+    const attendanceById = new Map<string, boolean[]>(
+      participants.map((p) => [p.id, new Array<boolean>(totalSessions).fill(false)]),
+    );
 
     sessions.forEach((session, i) => {
       for (const attendee of session.attendees) {
-        const doc = (attendee.documentNumber ?? '').replace(/\s+/g, '').toLowerCase();
-        const key = doc ? `doc:${doc}` : `name:${attendee.fullName.trim().replace(/\s+/g, ' ').toLowerCase()}`;
-        let rec = attendanceMap.get(key);
-        if (!rec) {
-          rec = {
-            fullName:       attendee.fullName.trim(),
-            documentNumber: attendee.documentNumber,
-            attendance:     new Array<boolean>(totalSessions).fill(false),
-          };
-          attendanceMap.set(key, rec);
-        }
-        if (attendee.attended) rec.attendance[i] = true;
+        if (!attendee.participantId || !attendee.attended) continue;
+        const row = attendanceById.get(attendee.participantId);
+        if (row) row[i] = true;
       }
     });
 
-    const consolidatedAttendance = Array.from(attendanceMap.values())
-      .map((a) => {
-        const sessionsAttended = a.attendance.filter(Boolean).length;
-        const absences = totalSessions - sessionsAttended;
-        return {
-          ...a,
-          sessionsAttended,
-          totalSessions,
-          absences,
-          certifiable: absences <= 4,
-        };
-      })
-      .sort((a, b) => a.fullName.localeCompare(b.fullName, 'es'));
+    const consolidatedAttendance = participants.map((p) => {
+      const attendance = attendanceById.get(p.id)!;
+      const sessionsAttended = attendance.filter(Boolean).length;
+      const absences = totalSessions - sessionsAttended;
+      return {
+        participantId:  p.id,
+        fullName:       participantFullName(p),
+        documentType:   p.documentType,
+        documentNumber: p.documentNumber,
+        attendance,
+        sessionsAttended,
+        totalSessions,
+        absences,
+        certifiable: absences <= 4,
+      };
+    });
 
     const dates = sessions.map((s) => s.date).sort();
 
