@@ -9,11 +9,20 @@ export interface ConsolidatedAttendee {
   totalSessions: number;
   absences: number;
   certifiable: boolean;
+  attendance: boolean[];
+}
+
+export interface ReportSessionIndex {
+  index: number;
+  sessionId: string;
+  sessionNumber: number;
+  date: string;
 }
 
 export interface ProcessReport {
   process: Process & { creator?: { id: string; name: string; email: string } };
   sessions: CourseSession[];
+  sessionsIndex: ReportSessionIndex[];
   consolidatedAttendance: ConsolidatedAttendee[];
   totalSessions: number;
   dateRange: { start: string | null; end: string | null };

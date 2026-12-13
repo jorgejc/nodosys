@@ -21,6 +21,21 @@ function fmt(d: string) {
   });
 }
 
+function fmtTime(t?: string | null) {
+  return t ? t.slice(0, 5) : '—';
+}
+
+function fmtDuration(start?: string | null, end?: string | null) {
+  if (!start || !end) return '—';
+  const [sh, sm] = start.split(':').map(Number);
+  const [eh, em] = end.split(':').map(Number);
+  const mins = (eh * 60 + em) - (sh * 60 + sm);
+  if (!Number.isFinite(mins) || mins <= 0) return '—';
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h > 0 ? `${h} h${m ? ` ${m} min` : ''}` : `${m} min`;
+}
+
 const MOMENT_META = {
   explorar:   { label: 'Momento 1 — EXPLORAR',   color: 'text-blue-400',   border: 'border-blue-400/20',   bg: 'bg-blue-400/5'   },
   crear:      { label: 'Momento 2 — CREAR',       color: 'text-green-400',  border: 'border-green-400/20',  bg: 'bg-green-400/5'  },
@@ -58,9 +73,10 @@ async function exportPDF(session: SessionData, contextTitle: string, teacherName
     startY: y,
     body: [
       ['Sesión N°', String(session.sessionNumber), 'Fecha', fmt(session.date)],
-      ['Hora inicio', session.startTime ?? '—', 'Hora fin', session.endTime ?? '—'],
-      ['Lugar', session.location ?? '—', 'Asistentes', String(session.totalRegistered)],
-      ['Tema', session.topic ?? '—', '', ''],
+      ['Hora inicio', fmtTime(session.startTime), 'Hora fin', fmtTime(session.endTime)],
+      ['Duración', fmtDuration(session.startTime, session.endTime), 'Lugar', session.location ?? '—'],
+      ['Docente', teacherName, 'Asistentes', `${session.attendees.filter((a) => a.attended).length} de ${session.attendees.length}`],
+      ['Tema', { content: session.topic ?? '—', colSpan: 3 }],
     ],
     theme: 'grid',
     styles: { fontSize: 9, cellPadding: 2.5 },

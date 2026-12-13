@@ -122,36 +122,50 @@ export class ProcessesService {
       order: { sessionNumber: 'ASC' } as never,
     });
 
+    const totalSessions = sessions.length;
+
+    const sessionsIndex = sessions.map((s, i) => ({
+      index:         i + 1,
+      sessionId:     s.id,
+      sessionNumber: s.sessionNumber,
+      date:          s.date,
+    }));
+
     const attendanceMap = new Map<string, {
       fullName: string;
       documentNumber: string | null;
-      sessionsAttended: number;
-      totalSessions: number;
-      absences: number;
+      attendance: boolean[];
     }>();
 
-    for (const session of sessions) {
+    sessions.forEach((session, i) => {
       for (const attendee of session.attendees) {
-        const key = `${attendee.fullName.trim().toLowerCase()}|||${attendee.documentNumber ?? ''}`;
-        const rec = attendanceMap.get(key);
-        if (rec) {
-          rec.totalSessions++;
-          if (attendee.attended) rec.sessionsAttended++;
-          else rec.absences++;
-        } else {
-          attendanceMap.set(key, {
-            fullName:         attendee.fullName,
-            documentNumber:   attendee.documentNumber,
-            sessionsAttended: attendee.attended ? 1 : 0,
-            totalSessions:    1,
-            absences:         attendee.attended ? 0 : 1,
-          });
+        const doc = (attendee.documentNumber ?? '').replace(/\s+/g, '').toLowerCase();
+        const key = doc ? `doc:${doc}` : `name:${attendee.fullName.trim().replace(/\s+/g, ' ').toLowerCase()}`;
+        let rec = attendanceMap.get(key);
+        if (!rec) {
+          rec = {
+            fullName:       attendee.fullName.trim(),
+            documentNumber: attendee.documentNumber,
+            attendance:     new Array<boolean>(totalSessions).fill(false),
+          };
+          attendanceMap.set(key, rec);
         }
+        if (attendee.attended) rec.attendance[i] = true;
       }
-    }
+    });
 
     const consolidatedAttendance = Array.from(attendanceMap.values())
-      .map((a) => ({ ...a, certifiable: a.absences <= 4 }))
+      .map((a) => {
+        const sessionsAttended = a.attendance.filter(Boolean).length;
+        const absences = totalSessions - sessionsAttended;
+        return {
+          ...a,
+          sessionsAttended,
+          totalSessions,
+          absences,
+          certifiable: absences <= 4,
+        };
+      })
       .sort((a, b) => a.fullName.localeCompare(b.fullName, 'es'));
 
     const dates = sessions.map((s) => s.date).sort();
@@ -159,8 +173,9 @@ export class ProcessesService {
     return {
       process,
       sessions,
+      sessionsIndex,
       consolidatedAttendance,
-      totalSessions: sessions.length,
+      totalSessions,
       dateRange: {
         start: dates[0] ?? null,
         end:   dates[dates.length - 1] ?? null,

@@ -182,6 +182,21 @@ Los reportes están disponibles tanto desde un módulo central como desde botone
 
 Para procesos, existe además una bitácora consolidada que reúne todas las sesiones de un proceso en un único documento, incluyendo el resumen de asistencia y certificabilidad.
 
+#### Bitácora consolidada del proceso
+
+Se genera en el cliente (`apps/frontend/src/utils/pdfProcess.ts`) a partir del endpoint `GET /processes/:id/report`, que antes de construir la respuesta aplica la misma validación de acceso que la consulta del proceso.
+
+- **Contenido por sesión.** Cada sesión muestra su encabezado, horario y lugar, momentos pedagógicos o campos de investigación, experiencia y evidencias. La lista de asistentes no se repite por sesión.
+- **Matriz de asistencia.** Al final del documento se incluye una única matriz: una fila por estudiante, una columna angosta por sesión (S1…Sn, marcada con "X" cuando asistió), el total de asistencias sobre el total de sesiones del proceso (por ejemplo, "8/12") y la columna Certificable. Encima se indica el total de sesiones y debajo una leyenda relaciona cada Sn con su fecha (dd/mm/aaaa).
+- **Consolidación por estudiante.** La fuente son los asistentes registrados en cada sesión. Los registros se agrupan por número de documento normalizado (sin espacios y sin distinguir mayúsculas); los registros sin documento se agrupan por nombre normalizado. Una sesión cuenta como asistida solo si el registro tiene `attended = true`. Si el estudiante no aparece registrado en una sesión, se cuenta como inasistencia.
+- **Totales.** El denominador es el número total de sesiones del proceso. Las faltas se calculan como total de sesiones − sesiones asistidas, y el estudiante es certificable con 4 faltas o menos.
+- **Procesos largos.** Cuando hay más de 14 sesiones, la matriz se divide en bloques de hasta 14 columnas que repiten número, nombre y documento, para que quepa en A4 vertical. Las columnas Total y Certificable aparecen en el último bloque.
+- **Respuesta del endpoint.** Además de `sessions`, `totalSessions` y `dateRange`, incluye `sessionsIndex` (orden, id, número y fecha de cada sesión) y, por estudiante en `consolidatedAttendance`, el arreglo `attendance` alineado con `sessionsIndex`, junto con `sessionsAttended`, `absences` y `certifiable`.
+
+#### Bitácora individual de sesión
+
+La cabecera incluye número de sesión, fecha, hora de inicio y fin, duración (calculada con las horas registradas), lugar, docente, asistentes (asistieron de registrados) y tema. Conserva la lista de asistencia de ese día con espacio para firma.
+
 ---
 
 ## 5. Control de acceso
