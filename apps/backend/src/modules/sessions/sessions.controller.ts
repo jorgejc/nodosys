@@ -1,8 +1,9 @@
 import {
-  Controller, Get, Post, Patch, Delete,
+  Controller, Get, Post, Patch, Put, Delete,
   Param, Body, ParseUUIDPipe, UseGuards,
   HttpCode, HttpStatus,
 } from '@nestjs/common';
+import { AddSessionParticipantDto, SetAttendanceDto } from '../processes/dto/participants.dto';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { SessionsService } from './sessions.service';
 import {
@@ -87,6 +88,36 @@ export class SessionsController {
     @CurrentUser() user: User,
   ) {
     return this.svc.delete(id, user);
+  }
+
+  @Get(':id/participants')
+  @ApiOperation({ summary: 'Participantes del proceso con su asistencia en esta sesión' })
+  getSessionParticipants(
+    @Param('id', ParseUUIDPipe) sessionId: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.svc.getSessionParticipants(sessionId, user);
+  }
+
+  @Post(':id/participants')
+  @ApiOperation({ summary: 'Agregar un participante al proceso desde la sesión y marcar su asistencia' })
+  addParticipantFromSession(
+    @Param('id', ParseUUIDPipe) sessionId: string,
+    @Body() dto: AddSessionParticipantDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.svc.addParticipantFromSession(sessionId, dto, user);
+  }
+
+  @Put(':id/attendance/:participantId')
+  @ApiOperation({ summary: 'Marcar o desmarcar la asistencia de un participante en la sesión' })
+  setAttendance(
+    @Param('id', ParseUUIDPipe) sessionId: string,
+    @Param('participantId', ParseUUIDPipe) participantId: string,
+    @Body() dto: SetAttendanceDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.svc.setAttendance(sessionId, participantId, dto.attended, user);
   }
 
   // ── Asistentes ────────────────────────────────────────────

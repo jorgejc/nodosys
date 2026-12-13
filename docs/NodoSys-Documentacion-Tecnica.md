@@ -122,6 +122,8 @@ nodosys/
 
 **course_sessions / session_moments / session_attendees / session_evidences** — Bitácoras de sesión. Una sesión documenta un encuentro con su fecha, tema, asistentes y evidencias. Según la plantilla del proceso padre, puede incluir los tres momentos pedagógicos, una descripción libre, o campos técnicos de investigación.
 
+**process_participants** — Lista única de participantes de un proceso: nombres, apellidos, tipo de documento (CC, TI, RC, PA, CE), número de documento, teléfono y correo. La columna `match_key` identifica a la persona dentro del proceso (`doc:` + documento normalizado, o `name:` + nombre normalizado si no hay documento) y es única por proceso. En las sesiones de un proceso, cada fila de `session_attendees` apunta a un participante mediante `participant_id`; las sesiones de actividades siguen usando nombre y documento libres.
+
 ### 3.2 Catálogos maestros
 
 Para evitar redundancia y garantizar consistencia, cuatro conjuntos de datos se gestionan como tablas de catálogo en lugar de texto libre:
@@ -174,6 +176,32 @@ Todas las plantillas comparten los campos comunes: fecha, horario, tema, lugar, 
 
 El sistema calcula automáticamente la certificabilidad de cada asistente según su número de ausencias.
 
+#### Participantes del proceso y asistencia
+
+- **Lista única.** Los participantes viven en el proceso, no en la sesión. Se pueden agregar al crear el proceso (se guardan en la misma transacción), desde la pestaña *Participantes* del proceso o desde el formulario de edición, y también desde cualquier sesión. Un participante agregado desde una sesión queda disponible para todo el proceso y se marca como asistente de esa sesión.
+- **Campos obligatorios.** Para participantes nuevos son obligatorios los nombres, los apellidos, y el tipo y número de documento; el teléfono y el correo son opcionales. No se admiten dos participantes con el mismo documento normalizado (sin espacios y sin distinguir mayúsculas) en un mismo proceso.
+- **Asistencia por sesión.** En una sesión de proceso se muestra la lista del proceso y se marca quién asistió. Cada marca se guarda como una fila de `session_attendees` con `participant_id` y `attended`. Desmarcar no borra la fila, la deja en `attended = false`. Si un participante no tiene fila en una sesión, cuenta como inasistencia. En esa fila también se guarda una copia de `full_name` y `document_number` tomada al crearla, que no se actualiza si después se edita al participante. La aplicación siempre lee los datos del participante.
+- **Quitar participantes.** Solo se puede quitar a un participante si no tiene asistencias marcadas. Si tiene alguna, primero hay que desmarcarla en cada sesión.
+- **Sesiones de actividades.** Las sesiones que dependen de una actividad, sin proceso, conservan la lista de asistentes escrita a mano y el reporte de asistencia por actividad. En las sesiones de proceso, los endpoints de esa lista (`/sessions/:id/attendees`) responden 400.
+- **Permisos.** Ver la lista y exportarla requiere acceso al proceso (administrador o creador). Agregar, editar o quitar participantes desde el proceso requiere poder editarlo (administrador o creador). Marcar asistencia y agregar participantes desde una sesión requiere poder gestionar esa sesión, con la misma regla que se aplicaba antes a los asistentes.
+- **Exportar a Excel.** `GET /processes/:id/participants/excel` genera con ExcelJS un archivo .xlsx con nombres, apellidos, tipo y número de documento, teléfono y correo. El documento y el teléfono se guardan como texto para que Excel no los convierta en números.
+- **Endpoints.**
+  - Proceso: `GET/POST /processes/:id/participants` y `PATCH/DELETE /processes/:id/participants/:pid`.
+  - Sesión: `GET /sessions/:id/participants` (lista del proceso con la asistencia de esa sesión), `POST /sessions/:id/participants` (agrega un participante y marca su asistencia) y `PUT /sessions/:id/attendance/:participantId` (marca o desmarca la asistencia).
+
+#### Migración de la asistencia existente
+
+`migration-participantes-proceso.sql` convierte las listas por sesión en la lista del proceso. Se puede ejecutar varias veces y no borra datos:
+
+1. Crea la tabla, el enum, la columna `participant_id` y los índices con `IF NOT EXISTS`.
+2. Define la función `participant_match_key(nombre, documento)`, que aplica la misma normalización que el backend.
+3. Toma las filas de asistencia de sesiones de proceso que todavía no tienen participante y las agrupa por proceso y `match_key`. Crea un participante por persona con el nombre de su registro más reciente y el documento que tenía. Usa `ON CONFLICT DO NOTHING` para no duplicar.
+4. Los registros anteriores solo tenían nombre completo. Ese nombre queda en *Nombres*, *Apellidos* queda vacío y el tipo de documento sin valor. La interfaz los marca como "por completar" para corregirlos a mano. No se parten automáticamente porque no hay forma confiable de separar nombres y apellidos.
+5. Conecta cada fila con su participante. Si la misma persona aparece más de una vez en una sesión, se conecta una sola fila (gana la que dice asistió) y las demás quedan intactas, sin conectar y fuera de los cálculos.
+6. No se modifica ni se borra ninguna fila existente de `session_attendees`, aparte de llenarle `participant_id`. Las filas que ya tienen participante, y las repetidas de una sesión donde la persona ya está conectada, se excluyen en las siguientes ejecuciones, incluso si después se cambia el documento del participante.
+
+En desarrollo, `synchronize` crea la estructura, pero este script se tiene que ejecutar igual para copiar los datos existentes.
+
 ### 4.5 Reportes
 
 Genera informes en PDF y Excel para inventarios, planes de trabajo, actividades y usuarios. Los PDF incorporan el encabezado y pie de página institucional de la IU Digital.
@@ -181,6 +209,21 @@ Genera informes en PDF y Excel para inventarios, planes de trabajo, actividades 
 Los reportes están disponibles tanto desde un módulo central como desde botones de exportación dentro de cada módulo, y respetan los permisos del usuario: cada rol solo puede generar reportes de los datos a los que tiene acceso.
 
 Para procesos, existe además una bitácora consolidada que reúne todas las sesiones de un proceso en un único documento, incluyendo el resumen de asistencia y certificabilidad.
+
+#### Bitácora consolidada del proceso
+
+Se genera en el cliente (`apps/frontend/src/utils/pdfProcess.ts`) a partir del endpoint `GET /processes/:id/report`, que antes de construir la respuesta aplica la misma validación de acceso que la consulta del proceso.
+
+- **Contenido por sesión.** Cada sesión muestra su encabezado, horario y lugar, momentos pedagógicos o campos de investigación, experiencia y evidencias. La lista de asistentes no se repite por sesión.
+- **Matriz de asistencia.** Al final del documento se incluye una única matriz: una fila por estudiante, una columna angosta por sesión (S1…Sn, marcada con "X" cuando asistió), el total de asistencias sobre el total de sesiones del proceso (por ejemplo, "8/12") y la columna Certificable. Encima se indica el total de sesiones y debajo una leyenda relaciona cada Sn con su fecha (dd/mm/aaaa).
+- **Consolidación por estudiante.** Cada participante del proceso es una fila de la matriz, aunque no tenga ninguna asistencia. Una sesión cuenta como asistida si existe una fila de `session_attendees` con su `participant_id` y `attended = true`; si no, cuenta como inasistencia. La columna Documento muestra el tipo y el número.
+- **Totales.** El denominador es el número total de sesiones del proceso. Las faltas se calculan como total de sesiones − sesiones asistidas, y el estudiante es certificable con 4 faltas o menos.
+- **Procesos largos.** Cuando hay más de 14 sesiones, la matriz se divide en bloques de hasta 14 columnas que repiten número, nombre y documento, para que quepa en A4 vertical. Las columnas Total y Certificable aparecen en el último bloque.
+- **Respuesta del endpoint.** Además de `sessions`, `totalSessions` y `dateRange`, incluye `sessionsIndex` (orden, id, número y fecha de cada sesión). Por cada estudiante, `consolidatedAttendance` trae `participantId`, `documentType`, `documentNumber`, el arreglo `attendance` (en el mismo orden que `sessionsIndex`), `sessionsAttended`, `absences` y `certifiable`.
+
+#### Bitácora individual de sesión
+
+La cabecera incluye número de sesión, fecha, hora de inicio y fin, duración (calculada con las horas registradas), lugar, docente, asistentes (cuántos asistieron del total de la lista) y tema. Conserva la lista de asistencia de ese día con espacio para firma. En las sesiones de proceso, la lista son todos los participantes del proceso con su marca de ese día; en las sesiones de actividades, la lista escrita a mano.
 
 ---
 

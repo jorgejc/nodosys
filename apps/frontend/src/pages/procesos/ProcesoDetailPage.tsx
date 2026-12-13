@@ -3,12 +3,13 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft, Edit2, Loader2, BookOpen,
-  Zap, Calendar, User, Tag, Download,
+  Zap, Calendar, User, Tag, Download, Users,
 } from 'lucide-react';
 import { processesService } from '@/services/processes.service';
 import { activitiesService } from '@/services/activities.service';
 import { useAuth } from '@/hooks/useAuth';
 import SessionsTab from '@/pages/actividades/SessionsTab';
+import ParticipantsManager from '@/components/procesos/ParticipantsManager';
 import type { ProcessType, ProcessStatus } from '@/types';
 import { exportConsolidatedPDF } from '@/utils/pdfProcess';
 
@@ -36,7 +37,7 @@ const STATUS_LABELS: Record<ProcessStatus, string> = {
   finalizado: 'Finalizado',
 };
 
-type ActiveTab = 'sesiones' | 'actividades';
+type ActiveTab = 'sesiones' | 'participantes' | 'actividades';
 
 // ── Pestaña de actividades vinculadas al proceso ──────────
 function ActivitiesTab({ processId }: { processId: string }) {
@@ -123,7 +124,7 @@ function ActivitiesTab({ processId }: { processId: string }) {
 export default function ProcesoDetailPage() {
   const { id }     = useParams<{ id: string }>();
   const navigate   = useNavigate();
-  const { canCreateProceso } = useAuth();
+  const { canCreateProceso, user, isAdmin } = useAuth();
   const [activeTab, setActiveTab]       = useState<ActiveTab>('sesiones');
   const [generatingPDF, setGeneratingPDF] = useState(false);
 
@@ -168,6 +169,7 @@ export default function ProcesoDetailPage() {
 
   const tabs: { key: ActiveTab; label: string; icon: typeof BookOpen }[] = [
     { key: 'sesiones',    label: 'Bitácora de sesiones', icon: BookOpen },
+    { key: 'participantes', label: 'Participantes', icon: Users },
     { key: 'actividades', label: 'Actividades / Recursos', icon: Zap },
   ];
 
@@ -272,6 +274,13 @@ export default function ProcesoDetailPage() {
 
         {activeTab === 'sesiones' && (
           <SessionsTab processId={id!} processTitle={p.name} />
+        )}
+        {activeTab === 'participantes' && (
+          <ParticipantsManager
+            processId={id!}
+            processName={p.name}
+            canEdit={isAdmin || p.createdBy === user?.id}
+          />
         )}
         {activeTab === 'actividades' && (
           <ActivitiesTab processId={id!} />

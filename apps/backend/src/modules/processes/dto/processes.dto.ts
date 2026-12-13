@@ -1,6 +1,11 @@
-import { IsString, IsOptional, IsEnum, MinLength, MaxLength, IsUUID } from 'class-validator';
-import { PartialType } from '@nestjs/swagger';
+import {
+  IsString, IsOptional, IsEnum, MinLength, MaxLength, IsUUID,
+  ValidateNested, ArrayMaxSize, IsArray,
+} from 'class-validator';
+import { PartialType, OmitType } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import { ProcessType, ProcessStatus, SessionTemplate } from '../entities/process.entity';
+import { CreateParticipantDto } from './participants.dto';
 
 export class CreateProcessDto {
   @IsString()
@@ -35,9 +40,16 @@ export class CreateProcessDto {
   @IsEnum(SessionTemplate)
   @IsOptional()
   sessionTemplate?: SessionTemplate;
+
+  @IsArray()
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => CreateParticipantDto)
+  @IsOptional()
+  participants?: CreateParticipantDto[];
 }
 
-export class UpdateProcessDto extends PartialType(CreateProcessDto) {
+export class UpdateProcessDto extends PartialType(OmitType(CreateProcessDto, ['participants'] as const)) {
   @IsEnum(ProcessStatus)
   @IsOptional()
   status?: ProcessStatus;

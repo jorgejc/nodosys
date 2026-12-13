@@ -1,6 +1,8 @@
 import {
-  Injectable, NotFoundException, ForbiddenException,
+  Injectable, NotFoundException, ForbiddenException, BadRequestException,
 } from '@nestjs/common';
+import { ParticipantsService, participantFullName } from '../processes/participants.service';
+import { AddSessionParticipantDto } from '../processes/dto/participants.dto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { CourseSession } from './entities/course-session.entity';
@@ -34,6 +36,8 @@ export class SessionsService {
     private readonly processRepo: Repository<Process>,
 
     private readonly dataSource: DataSource,
+
+    private readonly participants: ParticipantsService,
   ) {}
 
   // ── Permisos ─────────────────────────────────────────────
@@ -236,6 +240,88 @@ export class SessionsService {
     if (remaining.length) await this.sessionRepo.save(remaining);
   }
 
+  private assertLegacyAttendees(session: CourseSession): void {
+    if (session.processId) {
+      throw new BadRequestException(
+        'Las sesiones de un proceso usan la lista de participantes del proceso: marca la asistencia desde esa lista',
+      );
+    }
+  }
+
+  private async requireProcessSession(sessionId: string): Promise<CourseSession & { processId: string }> {
+    const session = await this.findOne(sessionId);
+    if (!session.processId) {
+      throw new BadRequestException('Esta sesión no pertenece a un proceso');
+    }
+    return session as CourseSession & { processId: string };
+  }
+
+  async getSessionParticipants(sessionId: string, user: User) {
+    const session = await this.requireProcessSession(sessionId);
+    if (!this.canManage(session, user)) {
+      const process = await this.processRepo.findOne({ where: { id: session.processId } });
+      if (!process || process.createdBy !== user.id) {
+        throw new ForbiddenException('Sin permiso para ver los participantes de esta sesión');
+      }
+    }
+
+    const participants = await this.participants.list(session.processId);
+    const rows = await this.attendeeRepo.find({ where: { sessionId } });
+    const byParticipant = new Map(
+      rows.filter((r) => r.participantId).map((r) => [r.participantId as string, r]),
+    );
+
+    return participants.map((p) => ({
+      ...p,
+      fullName: participantFullName(p),
+      attended: byParticipant.get(p.id)?.attended ?? false,
+    }));
+  }
+
+  async setAttendance(
+    sessionId: string,
+    participantId: string,
+    attended: boolean,
+    user: User,
+  ): Promise<SessionAttendee> {
+    const session = await this.requireProcessSession(sessionId);
+    if (!this.canManage(session, user)) {
+      throw new ForbiddenException('Sin permiso para gestionar asistentes');
+    }
+    const participant = await this.participants.findInProcess(session.processId, participantId);
+
+    const existing = await this.attendeeRepo.findOne({ where: { sessionId, participantId } });
+    if (existing) {
+      existing.attended = attended;
+      return this.attendeeRepo.save(existing);
+    }
+
+    return this.attendeeRepo.save(this.attendeeRepo.create({
+      sessionId,
+      participantId:  participant.id,
+      fullName:       participantFullName(participant).slice(0, 200),
+      documentNumber: participant.documentNumber,
+      attended,
+      absencesCount:  0,
+      certifiable:    true,
+    }));
+  }
+
+  async addParticipantFromSession(
+    sessionId: string,
+    dto: AddSessionParticipantDto,
+    user: User,
+  ) {
+    const session = await this.requireProcessSession(sessionId);
+    if (!this.canManage(session, user)) {
+      throw new ForbiddenException('Sin permiso para gestionar asistentes');
+    }
+    const { attended, ...data } = dto;
+    const participant = await this.participants.create(session.processId, data);
+    await this.setAttendance(sessionId, participant.id, attended ?? true, user);
+    return participant;
+  }
+
   // ── Asistentes ───────────────────────────────────────────
 
   async addAttendee(
@@ -247,6 +333,7 @@ export class SessionsService {
     if (!this.canManage(session, user)) {
       throw new ForbiddenException('Sin permiso para gestionar asistentes');
     }
+    this.assertLegacyAttendees(session);
 
     const absences = dto.absencesCount ?? 0;
     const attendee = this.attendeeRepo.create({
@@ -270,6 +357,7 @@ export class SessionsService {
     if (!this.canManage(session, user)) {
       throw new ForbiddenException('Sin permiso para gestionar asistentes');
     }
+    this.assertLegacyAttendees(session);
 
     const attendee = await this.attendeeRepo.findOne({
       where: { id: attendeeId, sessionId },
@@ -295,6 +383,7 @@ export class SessionsService {
     if (!this.canManage(session, user)) {
       throw new ForbiddenException('Sin permiso para gestionar asistentes');
     }
+    this.assertLegacyAttendees(session);
 
     const attendee = await this.attendeeRepo.findOne({
       where: { id: attendeeId, sessionId },
