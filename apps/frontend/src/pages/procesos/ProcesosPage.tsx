@@ -38,23 +38,23 @@ function ProcessCard({ process }: { process: Process }) {
   return (
     <div
       onClick={() => navigate(`/procesos/${process.id}`)}
-      className="bg-[#111] border border-[#2A2A2A] rounded-xl p-5 hover:border-[#FF6B2B]/40 cursor-pointer transition-all group"
+      className="bg-[#111] border border-[#2A2A2A] rounded-xl p-4 sm:p-5 hover:border-[#FF6B2B]/40 cursor-pointer transition-all group min-w-0 overflow-hidden"
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
           <div className="w-9 h-9 rounded-lg bg-[#FF6B2B]/10 border border-[#FF6B2B]/20 flex items-center justify-center flex-shrink-0">
             <Layers size={16} className="text-[#FF6B2B]" />
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <h3 className="text-white font-medium text-sm group-hover:text-[#FF6B2B] transition-colors truncate">
               {process.name}
             </h3>
             {process.description && (
-              <p className="text-xs text-[#555] mt-0.5 truncate">{process.description}</p>
+              <p className="text-xs text-[#555] mt-0.5 line-clamp-2 break-words" title={process.description}>{process.description}</p>
             )}
           </div>
         </div>
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex items-center gap-2 flex-shrink-0 pl-12 sm:pl-0">
           <span className={`text-xs px-2 py-0.5 rounded-full border ${TYPE_COLORS[process.type]}`}>
             {TYPE_LABELS[process.type]}
           </span>
@@ -64,7 +64,7 @@ function ProcessCard({ process }: { process: Process }) {
         </div>
       </div>
 
-      <div className="flex items-center gap-4 mt-4 pl-12">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-4 pl-12">
         <span className="flex items-center gap-1.5 text-xs text-[#555]">
           <BookOpen size={12} />
           Sesiones
@@ -73,7 +73,7 @@ function ProcessCard({ process }: { process: Process }) {
           <Zap size={12} />
           Actividades
         </span>
-        <span className="text-xs text-[#444] ml-auto">
+        <span className="text-xs text-[#444] ml-auto truncate max-w-[50%]">
           {process.creator?.name ?? '—'}
         </span>
       </div>
