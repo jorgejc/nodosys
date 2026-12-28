@@ -1,24 +1,17 @@
-/**
- * AuxiliarPage.tsx — Registro de actividad del nodo
- *
- * Según el rol muestra una cosa u otra:
- *   auxiliar       → su propio registro (lo edita)
- *   enlace / admin → la lista de auxiliares de su nodo y, al entrar en
- *                    uno, su mes en modo consulta
- *   resto          → sin acceso (el backend también responde 403)
- */
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  NotebookPen, Loader2, ShieldOff, Users, ChevronRight,
-  ChevronLeft, ArrowLeft,
+  NotebookPen, Loader2, ShieldOff, Users, ChevronRight, ArrowLeft,
 } from 'lucide-react';
 import { auxiliaryService } from '@/services/auxiliary.service';
 import { useAuth } from '@/hooks/useAuth';
 import { apiErrorMessage } from '@/utils/apiError';
-import DaysView, { MESES } from '@/components/auxiliar/DaysView';
-import type { Filtros } from '@/components/auxiliar/DayFilters';
+import DaysView from '@/components/auxiliar/DaysView';
+import MonthSelector from '@/components/ui/MonthSelector';
+import { EMPTY_FILTERS, type TaskFilterValue } from '@/components/ui/TaskFilters';
+
+const MONTH_PAGE_SIZE = 31;
 
 export default function AuxiliarPage() {
   const { auxiliaryId } = useParams<{ auxiliaryId: string }>();
@@ -26,7 +19,6 @@ export default function AuxiliarPage() {
 
   if (!canViewAuxiliar) return <NoAccess />;
 
-  // El enlace entrando al registro de un auxiliar concreto
   if (auxiliaryId) {
     return <AuxiliaryDetail auxiliaryId={auxiliaryId} canReport={canReviewAuxiliar} />;
   }
@@ -36,60 +28,28 @@ export default function AuxiliarPage() {
     : <AuxiliaryList />;
 }
 
-/**
- * Estado del período, el filtro y la página, compartido por las dos vistas.
- * Cambiar de mes o de filtro devuelve a la página 1: seguir en la 3 tras
- * filtrar mostraria una lista vacia sin motivo aparente.
- */
 function useDaysState() {
   const now = new Date();
   const [year, setYear]   = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
-  const [page, setPage]   = useState(1);
-  const [filtros, setFiltros] = useState<Filtros>({ search: '', from: '', to: '' });
+  const [filtros, setFiltros] = useState<TaskFilterValue>(EMPTY_FILTERS);
 
-  const shift = (delta: number) => {
-    const d = new Date(year, month - 1 + delta, 1);
-    setYear(d.getFullYear());
-    setMonth(d.getMonth() + 1);
-    setPage(1);
-    setFiltros({ search: '', from: '', to: '' });
+  const setPeriod = (y: number, m: number) => {
+    setYear(y);
+    setMonth(m);
+    setFiltros(EMPTY_FILTERS);
   };
 
-  const onFiltros = (f: Filtros) => { setFiltros(f); setPage(1); };
-
-  return { year, month, shift, page, setPage, filtros, onFiltros };
+  return { year, month, setPeriod, filtros, setFiltros };
 }
 
-function MonthPicker({
-  year, month, shift,
-}: { year: number; month: number; shift: (d: number) => void }) {
-  return (
-    <div className="flex items-center gap-1 rounded-lg border border-[#2A2A2A] bg-[#141414] p-1">
-      <button onClick={() => shift(-1)} title="Mes anterior"
-        className="rounded-md p-1.5 text-[#666] transition-colors hover:text-white">
-        <ChevronLeft size={15} />
-      </button>
-      <span className="min-w-[130px] text-center text-sm text-white">
-        {MESES[month - 1]} {year}
-      </span>
-      <button onClick={() => shift(1)} title="Mes siguiente"
-        className="rounded-md p-1.5 text-[#666] transition-colors hover:text-white">
-        <ChevronRight size={15} />
-      </button>
-    </div>
-  );
-}
-
-// ══════════════════════════════════════════════════════════
-// Vista del AUXILIAR
-// ══════════════════════════════════════════════════════════
 function MyRecord({ canEdit }: { canEdit: boolean }) {
-  const { year, month, shift, page, setPage, filtros, onFiltros } = useDaysState();
+  const { year, month, setPeriod, filtros, setFiltros } = useDaysState();
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ['auxiliary-days', 'me', year, month, page, filtros],
-    queryFn:  () => auxiliaryService.getMyDays({ year, month, page, ...filtros }),
+    queryKey: ['auxiliary-days', 'me', year, month, filtros],
+    queryFn:  () => auxiliaryService.getMyDays({ year, month, page: 1, pageSize: MONTH_PAGE_SIZE, ...filtros }),
+    placeholderData: (prev) => prev,
   });
 
   return (
@@ -104,20 +64,17 @@ function MyRecord({ canEdit }: { canEdit: boolean }) {
             Documenta tu trabajo diario y tu participación en las actividades del nodo.
           </p>
         </div>
-        <MonthPicker year={year} month={month} shift={shift} />
+        <MonthSelector year={year} month={month} onChange={setPeriod} />
       </header>
 
       {isLoading ? <Spinner /> : error || !data
         ? <ErrorBox message={apiErrorMessage(error)} />
         : <DaysView page={data} canEdit={canEdit} canReport
-                    filtros={filtros} onFiltros={onFiltros} onPage={setPage} />}
+                    filtros={filtros} onFiltros={setFiltros} />}
     </div>
   );
 }
 
-// ══════════════════════════════════════════════════════════
-// Vista del ENLACE — lista de auxiliares del nodo
-// ══════════════════════════════════════════════════════════
 function AuxiliaryList() {
   const { data: auxiliaries, isLoading, error } = useQuery({
     queryKey: ['auxiliaries'],
@@ -172,17 +129,15 @@ function AuxiliaryList() {
   );
 }
 
-// ══════════════════════════════════════════════════════════
-// Vista del ENLACE — mes de un auxiliar concreto
-// ══════════════════════════════════════════════════════════
 function AuxiliaryDetail({
   auxiliaryId, canReport,
 }: { auxiliaryId: string; canReport: boolean }) {
-  const { year, month, shift, page, setPage, filtros, onFiltros } = useDaysState();
+  const { year, month, setPeriod, filtros, setFiltros } = useDaysState();
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ['auxiliary-days', auxiliaryId, year, month, page, filtros],
-    queryFn:  () => auxiliaryService.getAuxiliaryDays(auxiliaryId, { year, month, page, ...filtros }),
+    queryKey: ['auxiliary-days', auxiliaryId, year, month, filtros],
+    queryFn:  () => auxiliaryService.getAuxiliaryDays(auxiliaryId, { year, month, page: 1, pageSize: MONTH_PAGE_SIZE, ...filtros }),
+    placeholderData: (prev) => prev,
   });
 
   return (
@@ -213,19 +168,16 @@ function AuxiliaryDetail({
                 ].filter(Boolean).join(' · ') || data.auxiliary.email}
               </p>
             </div>
-            <MonthPicker year={year} month={month} shift={shift} />
+            <MonthSelector year={year} month={month} onChange={setPeriod} />
           </header>
 
-          {/* El enlace consulta y reporta; no escribe el registro ajeno */}
           <DaysView page={data} canEdit={false} canReport={canReport}
-                    filtros={filtros} onFiltros={onFiltros} onPage={setPage} />
+                    filtros={filtros} onFiltros={setFiltros} />
         </>
       )}
     </div>
   );
 }
-
-// ── Piezas compartidas ──────────────────────────────────────
 
 function Spinner() {
   return (

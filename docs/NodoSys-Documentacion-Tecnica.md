@@ -227,6 +227,30 @@ La cabecera incluye número de sesión, fecha, hora de inicio y fin, duración (
 
 ---
 
+### 4.6 Navegación por mes y semana (monitorías y registro del auxiliar)
+
+El plan de una monitora y el registro del auxiliar se recorren igual: primero se elige un mes y dentro aparecen sus semanas como bloques plegables, en vez de una lista con scroll interminable. Los componentes son compartidos (`apps/frontend/src/components/ui/`):
+
+- **`MonthSelector`.** Tiene flechas de mes anterior y siguiente, y selectores de mes y año para saltar directo. El botón *Hoy* vuelve al mes actual, que es el que se muestra al entrar. En monitorías, el selector de año muestra los años donde el plan tiene semanas.
+- **`WeekAccordion`.** Es el bloque de una semana. Empieza cerrado y en el encabezado muestra el número, el rango de fechas, cuántas actividades o tareas tiene y el total de horas. La semana en curso se resalta.
+- **`TaskFilters`.** Es el buscador de texto, que espera 350 ms después de la última tecla, más un rango de fechas limitado al mes elegido y el botón *Limpiar*. Cuando hay una búsqueda, solo aparecen las semanas con resultados y se abren solas.
+- **`utils/weeks.ts`.** Parte un mes en semanas de lunes a domingo, recortadas a los días de ese mes, y da formato a los rangos de fechas.
+
+**Registro del auxiliar.** El frontend pide el mes completo en una sola página (`pageSize=31`, el máximo que acepta el backend). Por eso ya no hay botones de página. La búsqueda por texto y el rango de fechas los sigue resolviendo el backend en `GET /auxiliary/me/days` y `GET /auxiliary/:id/days`, con las mismas reglas de nodo y de permisos. En el frontend, los días se agrupan por semana del calendario. El resumen del mes y el reporte mensual no cambian.
+
+**Plan de la monitora.** El plan llega completo en una sola petición, así que el filtro por mes y la búsqueda se hacen en el navegador, sin peticiones nuevas. Las tareas no tienen fecha propia y se ubican por las fechas de su semana:
+
+- Cada semana se asigna al mes de su fecha de inicio, o al de su fecha de fin si no tiene inicio. Así, una semana que cruza dos meses cuenta una sola vez en el resumen mensual (semanas, tareas y horas).
+- El filtro por fecha muestra las semanas cuyo rango se cruza con las fechas elegidas.
+- La búsqueda por texto revisa la descripción de la tarea y la nota de autorización, sin distinguir mayúsculas ni tildes.
+- Las semanas sin fechas se muestran aparte, al final de cada mes, bajo *Semanas sin fechas*. Se ocultan cuando hay un filtro por fecha.
+- Si el mes elegido no tiene semanas, aparece un acceso directo al último mes que sí tenga.
+- El resumen del plan arriba (horas acumuladas, semanas, tareas y vigencia), el tope de 12 h por semana, la exportación a Excel y el certificado siguen calculándose sobre todo el plan.
+
+**Celular.** En pantallas pequeñas, el selector de mes ocupa todo el ancho, los filtros se apilan y los botones de editar y eliminar se ven siempre, porque en el teléfono no hay forma de pasar el mouse por encima.
+
+**Descripción de los procesos.** En la lista, la descripción se corta en dos líneas con puntos suspensivos, y se puede ver completa al dejar el mouse encima o en el detalle. En el detalle se muestra entera, con sus saltos de línea y cortando las palabras largas, así que ya no aparece scroll horizontal.
+
 ## 5. Control de acceso
 
 ### 5.1 Matriz de permisos
